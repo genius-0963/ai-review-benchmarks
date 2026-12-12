@@ -32,7 +32,7 @@ def schedule(db, report, scheduled_at):
 @dataclass(frozen=True)
 class HistoryPage:
     rows: list
-    next_cursor: int | None
+    next_cursor: str | None
 
 
 def history(db, limit, cursor=None):
@@ -42,11 +42,15 @@ def history(db, limit, cursor=None):
     query = "SELECT id, report, scheduled_at FROM deliveries"
     params = []
     if cursor is not None:
-        query += " WHERE id < ?"
-        params.append(cursor)
-    query += " ORDER BY id DESC LIMIT ?"
+        scheduled_at, _, last_id = str(cursor).partition(":")
+        query += " WHERE (scheduled_at, id) < (?, ?)"
+        params += [int(scheduled_at), int(last_id)]
+    query += " ORDER BY scheduled_at DESC, id DESC LIMIT ?"
     rows = db.execute(query, (*params, limit + 1)).fetchall()
-    next_cursor = rows[limit - 1][0] if len(rows) > limit else None
+    next_cursor = None
+    if len(rows) > limit:
+        last = rows[limit - 1]
+        next_cursor = f"{last[2]}:{last[0]}"
     return HistoryPage(rows[:limit], next_cursor)
 
 
