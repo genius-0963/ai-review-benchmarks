@@ -22,7 +22,7 @@ def main():
     work.add_argument("--now", type=int, required=True)
     history = commands.add_parser("history")
     history.add_argument("--limit", type=int, default=20)
-    history.add_argument("--cursor", type=int)
+    history.add_argument("--cursor")
     commands.add_parser("export")
     commands.add_parser("summary")
     commands.add_parser("archive")
