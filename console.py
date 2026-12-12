@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from contextlib import closing
@@ -23,7 +24,8 @@ def main():
     history = commands.add_parser("history")
     history.add_argument("--limit", type=int, default=20)
     history.add_argument("--cursor", type=int)
-    commands.add_parser("export")
+    export = commands.add_parser("export")
+    export.add_argument("--output", help="write the CSV to a file instead of stdout")
     commands.add_parser("summary")
     commands.add_parser("archive")
     args = parser.parse_args()
@@ -36,7 +38,23 @@ def main():
         elif args.command == "history":
             print(json.dumps(asdict(reports.history(db, args.limit, args.cursor))))
         elif args.command == "export":
-            reports.write_export(db, sys.stdout)
+            if args.output is not None:
+                db_path = os.path.realpath(args.db)
+                protected = {db_path} | {db_path + suffix for suffix in ("-wal", "-shm", "-journal")}
+                if os.path.realpath(args.output) in protected or (
+                    os.path.exists(args.output)
+                    and any(
+                        os.path.exists(p) and os.path.samefile(args.output, p)
+                        for p in protected
+                    )
+                ):
+                    parser.error("--output must not overwrite the database or its journal files")
+                with open(args.output, "w", newline="", encoding="utf-8") as f:
+                    count = reports.write_export(db, f)
+            else:
+                sys.stdout.reconfigure(newline="")
+                count = reports.write_export(db, sys.stdout)
+            print(f"Exported {count} rows", file=sys.stderr)
         elif args.command == "summary":
             print(json.dumps(reports.summary(db)))
         elif args.command == "archive":

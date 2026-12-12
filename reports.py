@@ -8,6 +8,12 @@ from pathlib import Path
 
 DELIVERY_QUEUE = "reports"
 EXPORT_BATCH_SIZE = 25
+EXPORT_FETCH_SIZE = 1000
+EXPORT_COLUMNS = ("id", "report", "scheduled_at")
+EXPORT_QUERY = "SELECT id, report, scheduled_at FROM deliveries ORDER BY id"
+EXPORT_PAGE_QUERY = (
+    "SELECT id, report, scheduled_at FROM deliveries WHERE id > ? ORDER BY id LIMIT ?"
+)
 
 
 def migrate(db):
@@ -51,16 +57,25 @@ def history(db, limit, cursor=None):
 
 
 def write_export(db, output):
-    writer = csv.writer(output)
-    writer.writerow(["id", "report", "scheduled_at"])
-    rows = db.execute("SELECT id, report, scheduled_at FROM deliveries ORDER BY id").fetchall()
-    for row in rows:
-        writer.writerow(row)
+    writer = csv.writer(output, lineterminator="\n", quoting=csv.QUOTE_ALL)
+    writer.writerow(EXPORT_COLUMNS)
+    count = 0
+    last_id = 0
+    while True:
+        batch = db.execute(EXPORT_PAGE_QUERY, (last_id, EXPORT_FETCH_SIZE)).fetchall()
+        if not batch:
+            break
+        writer.writerows(batch)
+        count += len(batch)
+        last_id = batch[-1][0]
+    if hasattr(output, "flush"):
+        output.flush()
+    return count
 
 
 def export_to_sink(db, send):
     """Send consecutive batches to the archive sink; each call is one request."""
-    rows = iter(db.execute("SELECT id, report, scheduled_at FROM deliveries ORDER BY id"))
+    rows = iter(db.execute(EXPORT_QUERY))
     while batch := list(islice(rows, EXPORT_BATCH_SIZE)):
         send(batch)
 
