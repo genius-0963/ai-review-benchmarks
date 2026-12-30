@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 DELIVERY_QUEUE = "reports"
+DELIVERY_BATCH_SIZE = 20
 EXPORT_BATCH_SIZE = 25
 
 
@@ -68,15 +69,26 @@ def export_to_sink(db, send):
 def deliver_due(db, queue, now):
     """Deliver the due jobs on one queue in a single transaction."""
     with db:
-        jobs = db.execute(
-            "SELECT id FROM deliveries WHERE queue = ? AND delivered_at IS NULL "
-            "AND scheduled_at <= ? ORDER BY scheduled_at, id",
-            (queue, now),
-        ).fetchall()
-        for (job_id,) in jobs:
-            db.execute("INSERT INTO receipts VALUES (?, ?)", (job_id, now))
-            db.execute("UPDATE deliveries SET delivered_at = ? WHERE id = ?", (now, job_id))
-    return len(jobs)
+        processed = 0
+        while True:
+            jobs = db.execute(
+                "SELECT id FROM deliveries WHERE queue = ? AND delivered_at IS NULL "
+                "AND scheduled_at <= ? ORDER BY scheduled_at, id LIMIT ?",
+                (queue, now, DELIVERY_BATCH_SIZE),
+            ).fetchall()
+            if not jobs:
+                break
+            job_ids = [job_id for (job_id,) in jobs]
+            db.executemany(
+                "INSERT OR IGNORE INTO receipts VALUES (?, ?)",
+                ((job_id, now) for job_id in job_ids),
+            )
+            updated = db.executemany(
+                "UPDATE deliveries SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL",
+                ((now, job_id) for job_id in job_ids),
+            )
+            processed += updated.rowcount
+    return processed
 
 
 def summary(db):
